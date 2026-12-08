@@ -262,6 +262,18 @@ int main(int argc, char **argv)
 
   std::cout << l[0] << "   " << l[1] << '\n';
 
+  double const dd = 2.0;
+  double const dx = std::sqrt(dd);
+
+  struct {
+    double d;
+    double x;
+    double operator() (double s) const { return d * s + x; }
+  } f{dd, dx};
+
+  std::cout << f(3.0) << '\n';
+
+
   return 0;
 
   scratch::init();
