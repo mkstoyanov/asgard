@@ -7,9 +7,33 @@
 namespace asgard
 {
 
+// wav[d] will be the square-root of the product of xright[j] - xleft[j] for j \neq d
+// this goes up to maximum num_dims
+template<typename P>
+void compute_wav_weights(int num_dims, std::array<P, max_num_dimensions> const &xleft,
+                         std::array<P, max_num_dimensions> const &xright,
+                         std::array<P, max_num_dimensions> &wav)
+{
+  // this algorithm reduces the number of flops to O(n) and does not use division
+  P w = 1;
+  wav[0] = 1;
+  for (int d = 1; d < num_dims; d++) {
+    w *= xright[d - 1] - xleft[d - 1];
+    wav[d] = w;
+  }
+  w = 1;
+  for (int d = num_dims - 2; d >= 0; d--) {
+    w *= xright[d + 1] - xleft[d + 1];
+    wav[d] *= w;
+  }
+  ASGARD_OMP_SIMD
+  for (int d = 0; d < num_dims; d++)
+    wav[d] = std::sqrt(wav[d]);
+}
+
 template<typename P>
 term_entry<P>::term_entry(term_md<P> tin)
-  : tmd(std::move(tin))
+  : tmd(std::move(tin)), flux_dim(tmd.flux_dim())
 {
   assert(not tmd.is_chain());
   if (tmd.is_interpolatory()) {
@@ -56,21 +80,21 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
   grid.gpu_sync();
   #endif
 
-  pde.finalize_term_groups(); // if using groups, else this does nothing
+  // domain left/right bounds (needed for mass and wav-coefficients for interp-bc)
+  for (int d : iindexof(num_dims)) {
+    xleft[d]  = pde.domain().xleft(d);
+    xright[d] = pde.domain().xright(d);
+  }
 
   if (pde.mass() and not pde.mass().is_identity())
     mass_term = std::move(pde.mass_);
 
+  int const num_terms = pde.count_all_terms(); // counts also the terms inside chains
   std::vector<term_md<P>> &pde_terms = pde.terms_;
-  int num_terms = [&]() -> int {
-    // get the effective number of terms, chained or not
-    int n = 0;
-    for (auto const &t : pde_terms)
-      n += (t.is_chain()) ? t.num_chain() : 1;
-    return n;
-  }();
 
   { // copy over the group ids, keep flattened format
+    pde.finalize_term_groups(); // if using groups, otherwise this does nothing
+
     term_groups.reserve(pde.term_groups.size());
     int ibegin = 0;
     for (auto const &tg : pde.term_groups) {
@@ -89,8 +113,13 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
 
   { // copy the terms from the pde_scheme
     // label chain-links and mark if interp or extra workspace is needed
-    bool has_interp = pde.has_interp_funcs;
-    bool has_ibc    = pde.has_interp_bc;
+    // at the end of this process, the pde object has no more terms (moved out)
+
+    // workspaces are needed to process the chains, depends on the number of chains
+    // resizing to non-empty so the workspace resize method will keep them updated
+    int const max_num_chain = pde.max_term_chain();
+    if (max_num_chain >= 2) t1.resize(1);
+    if (max_num_chain >= 3) t2.resize(1);
 
     auto ir = terms.begin();
     for (int i : iindexof(pde_terms.size()))
@@ -98,95 +127,69 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
       if (pde_terms[i].is_chain()) {
         int const num_chain = pde_terms[i].num_chain();
 
-        // this indicates that t1 and/or t2 workspaces are needed
-        if (num_chain >= 2 and t1.empty())
-          t1.resize(1);
-        if (num_chain >= 3 and t2.empty())
-          t2.resize(1);
-
-        has_interp = has_interp or pde_terms[i].chain_[0].is_interpolatory();
-        has_ibc    = has_ibc or pde_terms[i].chain_[0].has_interp_bc();
-
         *ir = term_entry<P>(std::move(pde_terms[i].chain_[0]));
         ir++->num_chain = num_chain;
-        for (int c = 1; c < num_chain; c++) {
-          has_interp = has_interp or pde_terms[i].chain_[c].is_interpolatory();
-          has_ibc    = has_ibc or pde_terms[i].chain_[c].has_interp_bc();
-
+        for (int c = 1; c < num_chain; c++)
+        {
           *ir = term_entry<P>(std::move(pde_terms[i].chain_[c]));
           ir++->mark_as_chain_link();
         }
       } else {
-        has_interp = has_interp or pde_terms[i].is_interpolatory();
-        has_ibc    = has_ibc or pde_terms[i].has_interp_bc();
-
         *ir++ = term_entry<P>(std::move(pde_terms[i]));
       }
     }
-    if (has_interp)
+    if (pde.has_interp_funcs)
       interp = interpolation_manager<P>(options, domain, hier, conn);
 
-    if (has_ibc) {
+    if (pde.has_interp_bc) {
       // using a negative index will force re-init on first use
       ibc_grid.fill(sparse_grid(sparse_grid::generation_index{-1}));
       ibc_perm_up  = kronmult::permutes(num_dims - 1, conn_fill::upper);
       ibc_perm_low = kronmult::permutes(num_dims - 1, conn_fill::lower_udiag);
 
-      // ibc_iwavscale[d] must be the product of xright(i) - xleft(i) for all i except i == d
-      P w = 1;
-      ibc_iwavscale[0] = 1;
-      for (int d = 1; d < num_dims; d++) {
-        w *= domain.xright(d - 1) - domain.xleft(d - 1);
-        ibc_iwavscale[d] = w;
-      }
-      w = 1;
-      for (int d = num_dims - 2; d >= 0; d--) {
-        w *= domain.xright(d + 1) - domain.xleft(d + 1);
-        ibc_iwavscale[d] *= w;
-      }
-      ASGARD_OMP_SIMD
-      for (int d = 0; d < num_dims; d++)
-        ibc_iwavscale[d] = std::sqrt(ibc_iwavscale[d]);
+      compute_wav_weights(num_dims, xleft, xright, ibc_iwavscale);
     }
   }
 
-  int num_bc = 0;
-
-  // link terms to boundary-condition terms
-  for (auto &tt : terms) {
-    int const n = static_cast<int>(tt.tmd.bc_flux_.size());
-    tt.bc = indexrange(num_bc, num_bc + n);
-    num_bc += n;
+  { // link terms to boundary-condition terms
+    int num_bc = 0;
+    for (auto &tt : terms) {
+      int const n = static_cast<int>(tt.tmd.bc_flux_.size());
+      tt.bc = indexrange(num_bc, num_bc + n);
+      num_bc += n;
+    }
+    bcs.reserve(num_bc);
   }
 
-  // form groups for the sources
+  // index the groups for the sources
   if (not term_groups.empty()) {
-    int j = 0, bc_begin = 0, bc_end = 0; // index for the boundary conditions
+    int num_bc = 0; // index for the boundary conditions
     for (int groupid : iindexof(term_groups)) {
+      int n = 0; // count bc in this term group
       for (int it : indexrange(term_groups[groupid]))
-        bc_end += terms[it].bc.size();
-      source_groups[j++].bc_range = irange(bc_begin, bc_end);
-      bc_begin = bc_end;
+        n += terms[it].bc.size();
+      source_groups[groupid].bc_range = irange(num_bc, num_bc + n);
+      num_bc += n;
     }
   }
 
-  // copy the boundary fluxes, set the proper chain levels and mark as sep/const
-  bcs.reserve(num_bc);
-  for (int tid : iindexof(terms)) {
-    term_entry<P> &tt = terms[tid];
-    int const fdim = tt.tmd.flux_dim();
-    tt.flux_dim = fdim;
-    for (auto &b : tt.tmd.bc_flux_) {
-      bcs.emplace_back(std::move(b));
-      bcs.back().term_index = tid;
-      for (int d : iindexof(num_dims)) {
-        if (bcs.back().flux.chain_level(d) == -1) { // reset to the lowest level
-          bcs.back().flux.chain_level(d) = (tt.tmd.dim(d).is_chain())
-                                          ? (tt.tmd.dim(d).num_chain() - 1) : 0;
-        }
-      }
-      if (bcs.back().is_separable()) {
-        if (bcs.back().is_time_non_sep()) { // non-separable in time
+  { // copy the boundary fluxes, set the proper chain levels and mark as sep/const
+    std::array<int, max_num_dimensions> max_chain;
+    max_chain.fill(-1);
+
+    for (int tid : iindexof(terms)) {
+      term_entry<P> &tt = terms[tid];
+
+      // find the max-chain level for each dimension for this term
+      if (not tt.tmd.bc_flux_.empty())
+        for (int d : iindexof(num_dims))
+          max_chain[d] = (tt.tmd.dim(d).is_chain()) ? (tt.tmd.dim(d).num_chain() - 1) : 0;
+
+      for (auto &b : tt.tmd.bc_flux_)
+      {
+        bcs.emplace_back(std::move(b), tid, max_chain);
+
+        if (bcs.back().is_separable() and bcs.back().is_time_non_sep()) {
           bcs_have_time_dep = true;
           for (int d : iindexof(num_dims)) {
             rassert(not tt.tmd.dim(d).is_chain(),
@@ -197,12 +200,6 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
         }
       }
     }
-  }
-
-  // domain left/right bounds
-  for (int d : iindexof(num_dims)) {
-    xleft[d]  = pde.domain().xleft(d);
-    xright[d] = pde.domain().xright(d);
   }
 
   // set the mass, needed for the sources below
@@ -254,11 +251,6 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
                   },
                 mass[d], d, max_level);
           }
-          #ifdef ASGARD_USE_GPU
-          compute->set_device(gpu::device{sources.back().rec.device});
-          sources.back().gpu_consts[d] = sources.back().consts[d];
-          compute->set_device(gpu::device{0});
-          #endif
         }
       }
     }
@@ -273,36 +265,49 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
   // prepare the workspaces for the sources
   // consider only sources that are associated with this MPI rank and not time-dependant
   // the time sources cannot use workspace to accelerate computations
-  auto is_active_src = [&, this](source_entry<P> const &src) -> bool
+  auto is_active = [&, this](auto const &src) -> bool
     {
-      if (not resources.owns(src.rec))
-        return false;
-      return (not src.is_time_non_sep());
+      if constexpr (std::is_same_v<std::decay_t<decltype(src)>, source_entry<P>>) {
+        if (not resources.owns(src.rec))
+          return false;
+        return (not src.is_time_non_sep());
+      } else if constexpr (std::is_same_v<std::decay_t<decltype(src)>, boundary_entry<P>>) {
+        if (not resources.owns(terms[src.term_index].rec))
+          return false;
+        if (src.is_separable())
+          return (not src.is_time_non_sep());
+        else
+          return false; // non-separable bc involve interpolation and are active
+      }
     };
-  auto is_active_bc = [&, this](boundary_entry<P> const &bc) -> bool
-    {
-      if (not resources.owns(terms[bc.term_index].rec))
-        return false;
-      if (bc.is_separable())
-        return (not bc.is_time_non_sep());
-      else
-        return false; // non-separable bc involve interpolation and are active
-    };
+
+  #ifdef ASGARD_USE_GPU
+  // load the source constants onto the GPU
+  for (auto &src : sources) {
+    if (is_active(src)) {
+      for (int d : iindexof(num_dims)) {
+        compute->set_device(gpu::device{src.rec.device});
+        src.gpu_consts[d] = src.consts[d];
+        compute->set_device(gpu::device{0});
+      }
+    }
+  }
+  #endif
 
   for (auto const &src : sources)
-    if (is_active_src(src)) num_lumped++;
+    if (is_active(src)) num_lumped++;
 
   for (auto const &bc : bcs)
-    if (is_active_bc(bc)) num_lumped++;
+    if (is_active(bc)) num_lumped++;
 
   if (not source_groups.empty()) { // set sources group by group
     int ibegin = 0, iend = 0;
     for (size_t i = 0; i < source_groups.size(); i++) {
       for (int is : indexrange(source_groups[i].source_range))
-        if (is_active_src(sources[is]))
+        if (is_active(sources[is]))
           sources[is].ilump = iend++;
       for (int ib : indexrange(source_groups[i].bc_range))
-        if (is_active_bc(bcs[ib]))
+        if (is_active(bcs[ib]))
           bcs[ib].ilump = iend++;
       source_groups[i].lump_range = irange(ibegin, iend);
       ibegin = iend;
@@ -310,9 +315,9 @@ term_manager<P>::term_manager(prog_opts const &options, pde_domain<P> const &dom
   } else { // no groups, lump everything together
     int j = 0;
     for (auto &src : sources)
-      if (is_active_src(src)) src.ilump = j++;
+      if (is_active(src)) src.ilump = j++;
     for (auto &bc : bcs)
-      if (is_active_bc(bc)) bc.ilump = j++;
+      if (is_active(bc)) bc.ilump = j++;
   }
   sweights.reserve(num_lumped); // one weight per lumped source
 
