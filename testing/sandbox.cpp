@@ -13,8 +13,7 @@ public:
     own_ptr(T *p) : data_(p) {}
 
     ~own_ptr() {
-        if (data_ != nullptr)
-          delete[] data_;
+        delete[] data_;
     }
 
     own_ptr(own_ptr const &) = delete;
