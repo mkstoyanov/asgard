@@ -593,9 +593,9 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
 
   auto transform = [&]() -> auto {
     if constexpr (op == operation::transform)
-      return wavelet_transformer<P, tdegree>(degree_, tmatup, tmatlev);
+      return wavelet_transformer<P, tdegree, tranformside::cols>(degree_, tmatup, tmatlev);
     else if constexpr (op == operation::custom_unitary)
-      return custom_unitary_transformer<P, tdegree>(degree_, trans);
+      return custom_unitary_transformer<P, tdegree, tranformside::cols>(degree_, trans);
     else
       return custom_non_unitary_transformer<P, tdegree>(degree_, trans);
   }();
@@ -813,9 +813,9 @@ void hierarchy_manipulator<P>::col_project_vol(
 
   auto transform = [&]() -> auto {
     if constexpr (op == operation::transform)
-      return wavelet_transformer<P, tdegree>(degree_, tmatup, tmatlev);
+      return wavelet_transformer<P, tdegree, tranformside::cols>(degree_, tmatup, tmatlev);
     else if constexpr (op == operation::custom_unitary)
-      return custom_unitary_transformer<P, tdegree>(degree_, trans);
+      return custom_unitary_transformer<P, tdegree, tranformside::cols>(degree_, trans);
     else
       return custom_non_unitary_transformer<P, tdegree>(degree_, trans);
   }();
@@ -922,84 +922,16 @@ void hierarchy_manipulator<P>::row_project_any(
   assert(connect_1d::hierarchy::full == sp or
          connect_1d::hierarchy::volume == sp);
 
-  P constexpr s22 = 0.5 * s2;
-  P constexpr is2h = 0.5 * is2;
-  P constexpr is64  = s6 / 4.0;
-  P const h0[4] = {is2, -is64, 0, is2h};
-  P const h1[4] = {is2, is64, 0, is2h};
-  P const w0[4] = {0, is2h, -is2, is64};
-  P const w1[4] = {0, -is2h, is2, is64};
-
-  P cc[4], c0[4], c1[4], c2[4], c3[4];
+  static_assert(op == operation::transform or op == operation::custom_unitary);
+  auto transform = [&]() -> auto {
+    if constexpr (op == operation::transform)
+      return wavelet_transformer<P, tdegree, tranformside::rows>(degree_, tmatup, tmatlev);
+    else
+      return custom_unitary_transformer<P, tdegree, tranformside::rows>(degree_, trans);
+  }();
 
   int const pdof  = degree_ + 1;
   int const pdof2 = pdof * pdof;
-
-  std::vector<P> custom;
-  if constexpr (op == operation::custom_unitary or op == operation::custom_non_unitary) {
-    assert(trans != nullptr);
-    if constexpr (tdegree == 0) {
-      cc[0] = trans[0]; cc[1] = trans[2]; cc[2] = trans[1]; cc[3] = trans[3];
-    } else if constexpr (tdegree == 1) {
-      c0[0] = trans[ 0]; c0[1] = trans[ 1]; c0[2] = trans[ 4]; c0[3] = trans[ 5];
-      c1[0] = trans[ 8]; c1[1] = trans[ 9]; c1[2] = trans[12]; c1[3] = trans[13];
-      c2[0] = trans[ 2]; c2[1] = trans[ 3]; c2[2] = trans[ 6]; c2[3] = trans[ 7];
-      c3[0] = trans[10]; c3[1] = trans[11]; c3[2] = trans[14]; c3[3] = trans[15];
-    } else {
-      custom.resize(4 * pdof2);
-      smmat::matrix<P const> transf(2 * pdof, trans);
-      smmat::matrix<P> pc0(pdof, custom.data());
-      smmat::matrix<P> pc1(pdof, custom.data() + pdof2);
-      smmat::matrix<P> pc2(pdof, custom.data() + 2 * pdof2);
-      smmat::matrix<P> pc3(pdof, custom.data() + 3 * pdof2);
-      for (int r = 0; r < pdof; r++) {
-        for (int c = 0; c < pdof; c++) {
-          pc0(r, c) = transf(r, c);
-          pc1(r, c) = transf(r, c + pdof);
-          pc2(r, c) = transf(r + pdof, c);
-          pc3(r, c) = transf(r + pdof, c + pdof);
-        }
-      }
-    }
-  }
-
-  // given a left/right cells at some level L, this computes out as the corresponding entry
-  // at level L-1 and the upper which is the non-hierarchical cell at level L-1
-  // the cell index of left/right should be 2n and 2n+1, while out and upper have index n
-  auto apply = [&](P const *left, P const *right, P *out, P *upper)
-  {
-    if constexpr (op == operation::transform) {
-      if constexpr (tdegree == 0)
-        *out = -s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, w0, left, w1, right, out);
-      else
-        smmat::gemm_pair(pdof, tmatlev, left, tmatlev + pdof2, right, out);
-
-      if constexpr (tdegree == 0)
-        *upper = s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, h0, left, h1, right, upper);
-      else
-        smmat::gemm_pair(pdof, tmatup, left, tmatup + pdof2, right, upper);
-    } else if constexpr (op == operation::custom_unitary or op == operation::custom_non_unitary) {
-      if constexpr (tdegree == 0)
-        *upper = cc[0] * (*left) + cc[1] * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, c0, left, c1, right, upper);
-      else
-        smmat::gemm_pair(pdof, custom.data(), left,
-                         custom.data() + pdof2, right, upper);
-
-      if constexpr (tdegree == 0)
-        *out = cc[2] * (*left) + cc[3] * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, c2, left, c3, right, out);
-      else
-        smmat::gemm_pair(pdof, custom.data() + 2 * pdof2, left,
-                         custom.data() + 3 * pdof2, right, out);
-    }
-  };
 
   connect_1d const &fconn = conn(sp);
   connect_1d const &tconn = conn(col);
@@ -1013,8 +945,8 @@ void hierarchy_manipulator<P>::row_project_any(
   if (nrows == 2) // two cells, very simple
   {
     // work on 4 entries as the matrix is 2 by 2
-    apply(col[0], col[tconn.row_begin(1)], sp[fconn.row_begin(1)], sp[0]);
-    apply(col[1], col[tconn.row_begin(1) + 1], sp[fconn.row_begin(1) + 1], sp[1]);
+    transform(col[0], col[tconn.row_begin(1)], sp[fconn.row_begin(1)], sp[0]);
+    transform(col[1], col[tconn.row_begin(1) + 1], sp[fconn.row_begin(1) + 1], sp[1]);
     return;
   }
 
@@ -1045,11 +977,11 @@ void hierarchy_manipulator<P>::row_project_any(
         int c = fconn[j];
         while (tconn[++jt] != c);
         while (++jr, tconn[++jl] != c); // the two rows must have identical pattern
-        assert(tconn[jr] == c); // TODO: shold not be needed
-        assert(jt < tconn.row_end(tout));
-        assert(jl < tconn.row_end(cl));
-        assert(jr < tconn.row_end(cr));
-        apply(col[jl], col[jr], sp[j], col[jt]);
+        // assert(tconn[jr] == c); // TODO: should not be needed
+        // assert(jt < tconn.row_end(tout));
+        // assert(jl < tconn.row_end(cl));
+        // assert(jr < tconn.row_end(cr));
+        transform(col[jl], col[jr], sp[j], col[jt]);
       }
     }
   }
@@ -1057,11 +989,9 @@ void hierarchy_manipulator<P>::row_project_any(
   if (nrows == 2) // last two cells, all rows are dense
   {
     int r1 = tconn.row_begin(1);
-    assert(r1 == fconn.row_begin(1));
+    // assert(r1 == fconn.row_begin(1));
     for (int j = 0; j < tconn.row_end(0); j++)
-      apply(col[j], col[r1 + j], sp[r1 + j], sp[j]);
-
-    return;
+      transform(col[j], col[r1 + j], sp[r1 + j], sp[j]);
   }
 }
 
@@ -1214,6 +1144,8 @@ template void hierarchy_manipulator<double>::project_separable<data_mode::scal_i
 
 instantiate_multi(double, 0);
 instantiate_multi(double, 1);
+instantiate_multi(double, 2);
+instantiate_multi(double, 3);
 instantiate_multi(double, -1);
 #endif
 

@@ -515,6 +515,12 @@ protected:
     case 1:
       row_project_any<1, op>(trans, col, level, conn, sp);
       break;
+    case 2:
+      row_project_any<2, op>(trans, col, level, conn, sp);
+      break;
+    case 3:
+      row_project_any<3, op>(trans, col, level, conn, sp);
+      break;
     default:
       row_project_any<-1, op>(trans, col, level, conn, sp);
       break;
