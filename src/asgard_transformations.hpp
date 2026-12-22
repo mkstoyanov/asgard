@@ -250,31 +250,13 @@ public:
   block_sparse_matrix<P> diag2block(
       operation left, P const tl[], operation right, P const tr[],
       block_diag_matrix<P> const &diag,
-      int const level, connection_patterns const &conns) const
-  {
-    block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_volume);
-    block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::volume);
-
-    do_col_project_vol(right, tr, diag, level, conns, col);
-    do_row_project_any(left, tl, col, level, conns, res);
-
-    return res;
-  }
+      int const level, connection_patterns const &conns) const;
 
   //! converts matrix from diagonal to transformed on left/right with the given operations
   block_sparse_matrix<P> tri2block(
       operation left, P const tl[], operation right, P const tr[],
       block_tri_matrix<P> const &tri,
-      int const level, connection_patterns const &conns) const
-  {
-    block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_full);
-    block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::full);
-
-    do_col_project_full(right, tr, tri, level, conns, col);
-    do_row_project_any(left, tl, col, level, conns, res);
-
-    return res;
-  }
+      int const level, connection_patterns const &conns) const;
 
   //! transform cell-by-cell Legendre coefficients into hierarchical wavelet coefficients
   void transform(int level, P src[], P dest[]) const
@@ -420,126 +402,10 @@ protected:
                        connection_patterns const &conn,
                        block_sparse_matrix<P> &sp) const;
 
-  //! maps the degree for the specified operation
-  template<operation op>
-  void do_col_project_full_(P const trans[],
-                            block_tri_matrix<P> const &tri,
-                            int const level,
-                            connection_patterns const &conn,
-                            block_sparse_matrix<P> &sp) const
-  {
-    switch (degree_) {
-    case 0:
-      col_project_full<0, op>(trans, tri, level, conn, sp);
-      break;
-    case 1:
-      col_project_full<1, op>(trans, tri, level, conn, sp);
-      break;
-    default:
-      col_project_full<-1, op>(trans, tri, level, conn, sp);
-      break;
-    };
-  }
-  //! maps the operation to the correct template and degree
-  void do_col_project_full(operation op, P const trans[],
-                           block_tri_matrix<P> const &tri,
-                           int const level,
-                           connection_patterns const &conn,
-                           block_sparse_matrix<P> &sp) const
-  {
-    switch (op) {
-    case operation::custom_unitary:
-      do_col_project_full_<operation::custom_unitary>(trans, tri, level, conn, sp);
-      break;
-    case operation::custom_non_unitary:
-      do_col_project_full_<operation::custom_non_unitary>(trans, tri, level, conn, sp);
-      break;
-    default: // case operation::transform:
-      do_col_project_full_<operation::transform>(trans, tri, level, conn, sp);
-      break;
-    };
-  }
-
-  //! maps the degree for the specified operation
-  template<operation op>
-  void do_col_project_vol_(P const trans[],
-                           block_diag_matrix<P> const &diag,
-                           int const level,
-                           connection_patterns const &conn,
-                           block_sparse_matrix<P> &sp) const
-  {
-    switch (degree_) {
-    case 0:
-      col_project_vol<0, op>(trans, diag, level, conn, sp);
-      break;
-    case 1:
-      col_project_vol<1, op>(trans, diag, level, conn, sp);
-      break;
-    default:
-      col_project_vol<-1, op>(trans, diag, level, conn, sp);
-      break;
-    };
-  }
-  //! maps the operation to the correct template and degree
-  void do_col_project_vol(operation op, P const trans[],
-                          block_diag_matrix<P> const &diag,
-                          int const level,
-                          connection_patterns const &conn,
-                          block_sparse_matrix<P> &sp) const
-  {
-    switch (op) {
-    case operation::custom_unitary:
-      do_col_project_vol_<operation::custom_unitary>(trans, diag, level, conn, sp);
-      break;
-    case operation::custom_non_unitary:
-      do_col_project_vol_<operation::custom_non_unitary>(trans, diag, level, conn, sp);
-      break;
-    default: // case operation::transform:
-      do_col_project_vol_<operation::transform>(trans, diag, level, conn, sp);
-      break;
-    };
-  }
-
-  //! maps the degree for the specified operation
-  template<operation op>
-  void do_row_project_any_(P const trans[],
-                           block_sparse_matrix<P> &col,
-                           int const level,
-                           connection_patterns const &conn,
-                           block_sparse_matrix<P> &sp) const
-  {
-    switch (degree_) {
-    case 0:
-      row_project_any<0, op>(trans, col, level, conn, sp);
-      break;
-    case 1:
-      row_project_any<1, op>(trans, col, level, conn, sp);
-      break;
-    case 2:
-      row_project_any<2, op>(trans, col, level, conn, sp);
-      break;
-    case 3:
-      row_project_any<3, op>(trans, col, level, conn, sp);
-      break;
-    default:
-      row_project_any<-1, op>(trans, col, level, conn, sp);
-      break;
-    };
-  }
-  //! maps the operation to the correct template and degree
-  void do_row_project_any(operation op, P const trans[],
-                          block_sparse_matrix<P> &col,
-                          int const level,
-                          connection_patterns const &conn,
-                          block_sparse_matrix<P> &sp) const
-  {
-    if (op == operation::transform) {
-      do_row_project_any_<operation::transform>(trans, col, level, conn, sp);
-    } else {
-      // the unitary and the non-unitary transforms are equivalent here
-      do_row_project_any_<operation::custom_unitary>(trans, col, level, conn, sp);
-    }
-  }
+  template<operation ops>
+  struct operation_variant {
+    static constexpr operation value = ops;
+  };
 
   //! call from the constructor, makes it easy to have variety of constructor options
   void setup_projection_matrices();

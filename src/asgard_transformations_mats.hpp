@@ -185,7 +185,7 @@ struct custom_unitary_transformer
 /*!
  * \brief Custom-non-unitary transform
  *
- * Here, trans must be the inverse matrix of the one used in the row.
+ * Here, trans must be the inverse matrix of the one used in the row case.
  */
 template<typename P, int tdegree>
 struct custom_non_unitary_transformer
@@ -233,7 +233,5 @@ struct custom_non_unitary_transformer
   P *wav0_;
   P *wav1_;
 };
-
-
 
 } // namespace asgard

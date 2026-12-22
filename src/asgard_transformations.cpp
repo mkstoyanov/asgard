@@ -517,6 +517,134 @@ void hierarchy_manipulator<P>::apply_transform(P const *trans, int level, P src[
 
 template<typename P>
 block_sparse_matrix<P>
+hierarchy_manipulator<P>::diag2block(
+    operation left, P const tl[], operation right, P const tr[],
+    block_diag_matrix<P> const &diag,
+    int const level, connection_patterns const &conns) const
+{
+  block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_volume);
+  block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::volume);
+
+  auto col_project = [&](auto opvar) {
+    constexpr operation op = decltype(opvar)::value;
+    switch (degree_) {
+    case 0:
+      col_project_vol<0, op>(tr, diag, level, conns, col);
+      break;
+    case 1:
+      col_project_vol<1, op>(tr, diag, level, conns, col);
+      break;
+    case 2:
+      col_project_vol<2, op>(tr, diag, level, conns, col);
+      break;
+    default:
+      col_project_vol<-1, op>(tr, diag, level, conns, col);
+      break;
+    };
+  };
+  auto row_project = [&](auto opvar) {
+    constexpr operation op = decltype(opvar)::value;
+    switch (degree_) {
+    case 0:
+      row_project_any<0, op>(tl, col, level, conns, res);
+      break;
+    case 1:
+      row_project_any<1, op>(tl, col, level, conns, res);
+      break;
+    case 2:
+      row_project_any<2, op>(tl, col, level, conns, res);
+      break;
+    default:
+      row_project_any<-1, op>(tl, col, level, conns, res);
+      break;
+    };
+  };
+
+  switch (right) {
+  case operation::custom_unitary:
+    col_project(operation_variant<operation::custom_unitary>{});
+    break;
+  case operation::custom_non_unitary:
+    col_project(operation_variant<operation::custom_non_unitary>{});
+    break;
+  default: // case operation::transform:
+    col_project(operation_variant<operation::transform>{});
+    break;
+  };
+  if (left == operation::transform)
+    row_project(operation_variant<operation::transform>{});
+  else
+    row_project(operation_variant<operation::custom_unitary>{});
+
+  return res;
+}
+
+template<typename P>
+block_sparse_matrix<P>
+hierarchy_manipulator<P>::tri2block(
+    operation left, P const tl[], operation right, P const tr[],
+    block_tri_matrix<P> const &tri,
+    int const level, connection_patterns const &conns) const
+{
+  block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_full);
+  block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::full);
+
+  auto col_project = [&](auto opvar) {
+    constexpr operation op = decltype(opvar)::value;
+    switch (degree_) {
+    case 0:
+      col_project_full<0, op>(tr, tri, level, conns, col);
+      break;
+    case 1:
+      col_project_full<1, op>(tr, tri, level, conns, col);
+      break;
+    case 2:
+      col_project_full<2, op>(tr, tri, level, conns, col);
+      break;
+    default:
+      col_project_full<-1, op>(tr, tri, level, conns, col);
+      break;
+    };
+  };
+  auto row_project = [&](auto opvar) {
+    constexpr operation op = decltype(opvar)::value;
+    switch (degree_) {
+    case 0:
+      row_project_any<0, op>(tl, col, level, conns, res);
+      break;
+    case 1:
+      row_project_any<1, op>(tl, col, level, conns, res);
+      break;
+    case 2:
+      row_project_any<2, op>(tl, col, level, conns, res);
+      break;
+    default:
+      row_project_any<-1, op>(tl, col, level, conns, res);
+      break;
+    };
+  };
+
+  switch (right) {
+  case operation::custom_unitary:
+    col_project(operation_variant<operation::custom_unitary>{});
+    break;
+  case operation::custom_non_unitary:
+    col_project(operation_variant<operation::custom_non_unitary>{});
+    break;
+  default: // case operation::transform:
+    col_project(operation_variant<operation::transform>{});
+    break;
+  };
+  if (left == operation::transform)
+    row_project(operation_variant<operation::transform>{});
+  else
+    row_project(operation_variant<operation::custom_unitary>{});
+
+  return res;
+}
+
+template<typename P>
+block_sparse_matrix<P>
 hierarchy_manipulator<P>::diag2hierarchical(block_diag_matrix<P> const &diag,
                                             int const level,
                                             connection_patterns const &conns) const
@@ -534,6 +662,10 @@ hierarchy_manipulator<P>::diag2hierarchical(block_diag_matrix<P> const &diag,
   case 1:
     col_project_vol<1, op>(nullptr, diag, level, conns, col);
     row_project_any<1, op>(nullptr, col, level, conns, res);
+    break;
+  case 2:
+    col_project_vol<2, op>(nullptr, diag, level, conns, col);
+    row_project_any<2, op>(nullptr, col, level, conns, res);
     break;
   default:
     col_project_vol<-1, op>(nullptr, diag, level, conns, col);
@@ -563,6 +695,10 @@ hierarchy_manipulator<P>::tri2hierarchical(block_tri_matrix<P> const &tri,
   case 1:
     col_project_full<1, op>(nullptr, tri, level, conns, col);
     row_project_any<1, op>(nullptr, col, level, conns, res);
+    break;
+  case 2:
+    col_project_full<2, op>(nullptr, tri, level, conns, col);
+    row_project_any<2, op>(nullptr, col, level, conns, res);
     break;
   default:
     col_project_full<-1, op>(nullptr, tri, level, conns, col);
@@ -1145,7 +1281,6 @@ template void hierarchy_manipulator<double>::project_separable<data_mode::scal_i
 instantiate_multi(double, 0);
 instantiate_multi(double, 1);
 instantiate_multi(double, 2);
-instantiate_multi(double, 3);
 instantiate_multi(double, -1);
 #endif
 
@@ -1174,6 +1309,7 @@ template void hierarchy_manipulator<float>::project_separable<data_mode::scal_in
 
 instantiate_multi(float, 0);
 instantiate_multi(float, 1);
+instantiate_multi(float, 2);
 instantiate_multi(float, -1);
 #endif
 
