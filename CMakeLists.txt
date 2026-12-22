@@ -408,6 +408,7 @@ set(asgard_components
     time_data
     tools
     transformations
+    transformations_mats
     wavelet_basis
 )
 

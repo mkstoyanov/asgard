@@ -533,9 +533,9 @@ void gemm_pair(int const n, P const a0[], P const t0[], P const a1[], P const t1
       for (int r = 0; r < n; r++)
         R[c * n + r] += a1[i * n + r] * t1[c * n + i];
 }
-//! R = a0 * t0 + a1 * t1, all matrices are n by n (column major), constexpr variant
-template<int n, typename P>
-void gemm_pair(P const a0[], P const t0[], P const a1[], P const t1[], P R[])
+//! R = a0 * t0 + a1 * t1, all matrices are n by n (column major)
+template<typename P>
+void gemm_pair(int const n, P const a0[], P const t0[], P const a1[], P R[])
 {
   ASGARD_PRAGMA_OMP_SIMD(collapse(2))
   for (int c = 0; c < n; c++)
@@ -548,11 +548,34 @@ void gemm_pair(P const a0[], P const t0[], P const a1[], P const t1[], P R[])
       for (int r = 0; r < n; r++)
         R[c * n + r] += a0[i * n + r] * t0[c * n + i];
 
+  t0 += n * n;
   ASGARD_PRAGMA_OMP_SIMD(collapse(3))
   for (int i = 0; i < n; i++)
     for (int c = 0; c < n; c++)
       for (int r = 0; r < n; r++)
-        R[c * n + r] += a1[i * n + r] * t1[c * n + i];
+        R[c * n + r] += a1[i * n + r] * t0[c * n + i];
+}
+//! R = a0 * t0 + a1 * t1, all matrices are n by n (column major), constexpr variant
+template<int n, typename P>
+void gemm_pair(P const a0[], P const t0[], P const a1[], P R[])
+{
+  ASGARD_PRAGMA_OMP_SIMD(collapse(2))
+  for (int c = 0; c < n; c++)
+    for (int r = 0; r < n; r++)
+      R[c * n + r] = a0[r] * t0[c * n];
+
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 1; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a0[i * n + r] * t0[c * n + i];
+
+  t0 += n * n;
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 0; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a1[i * n + r] * t0[c * n + i];
 }
 //! R = a0 * t0^T + a1 * t1^T, all matrices are n by n (column major)
 template<typename P>
@@ -575,6 +598,28 @@ void gemm_pairt(int const n, P const a0[], P const t0[], P const a1[], P const t
       for (int r = 0; r < n; r++)
         R[c * n + r] += a1[i * n + r] * t1[i * n + c];
 }
+//! R = a0 * t0^T + a1 * t1^T, t1 = t0 + n * n, all matrices are n by n (column major)
+template<typename P>
+void gemm_pairt(int const n, P const a0[], P const t0[], P const a1[], P R[])
+{
+  ASGARD_PRAGMA_OMP_SIMD(collapse(2))
+  for (int c = 0; c < n; c++)
+    for (int r = 0; r < n; r++)
+      R[c * n + r] = a0[r] * t0[c];
+
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 1; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a0[i * n + r] * t0[i * n + c];
+
+  t0 += n * n;
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 0; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a1[i * n + r] * t0[i * n + c];
+}
 //! R = a0 * t0^T + a1 * t1^T, all matrices are n by n (column major), constexpr variant
 template<int n, typename P>
 void gemm_pairt(P const a0[], P const t0[], P const a1[], P const t1[], P R[])
@@ -595,6 +640,28 @@ void gemm_pairt(P const a0[], P const t0[], P const a1[], P const t1[], P R[])
     for (int c = 0; c < n; c++)
       for (int r = 0; r < n; r++)
         R[c * n + r] += a1[i * n + r] * t1[i * n + c];
+}
+//! R = a0 * t0^T + a1 * t1^T, t1 = t0 + n * n, all matrices are n by n (column major), constexpr variant
+template<int n, typename P>
+void gemm_pairt(P const a0[], P const t0[], P const a1[], P R[])
+{
+  ASGARD_PRAGMA_OMP_SIMD(collapse(2))
+  for (int c = 0; c < n; c++)
+    for (int r = 0; r < n; r++)
+      R[c * n + r] = a0[r] * t0[c];
+
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 1; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a0[i * n + r] * t0[i * n + c];
+
+  t0 += n * n;
+  ASGARD_PRAGMA_OMP_SIMD(collapse(3))
+  for (int i = 0; i < n; i++)
+    for (int c = 0; c < n; c++)
+      for (int r = 0; r < n; r++)
+        R[c * n + r] += a1[i * n + r] * t0[i * n + c];
 }
 
 //! A += x * y^T where x and y are column vectors of length n

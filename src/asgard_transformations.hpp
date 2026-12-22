@@ -30,10 +30,6 @@ std::vector<P> pad_pdof(int num_cells, int src_pdof, int dest_pdof, std::vector<
 template<typename P>
 using mass_diag = std::array<block_diag_matrix<P>, max_num_dimensions>;
 
-//! function format for 1d function, allows evaluations for large batches of funcitons
-template<typename P>
-using function_1d = std::function<void(std::vector<P> const &, std::vector<P> &)>;
-
 /*!
  * \internal
  * \brief Legendre basis, quadrature, polynomial and derivative values
@@ -178,7 +174,7 @@ public:
                          P time, P alpha, P f[]) const;
 
   //! computes the 1d projection of f onto the given level, result is in get_projected1d(dim)
-  void project1d_f(function_1d<P> const &f, block_diag_matrix<P> const &mass, int dim, int level,
+  void project1d_f(sfixed_func1d<P> const &f, block_diag_matrix<P> const &mass, int dim, int level,
                    std::vector<P> &proj_f) const
   {
     int const num_cells = fm::ipow2(level);
@@ -190,7 +186,7 @@ public:
     transform(level, pwork, proj_f);
   }
   //! computes the 1d projection of f onto the given level, result is in get_projected1d(dim)
-  std::vector<P> get_project1d_f(function_1d<P> const &f, block_diag_matrix<P> const &mass,
+  std::vector<P> get_project1d_f(sfixed_func1d<P> const &f, block_diag_matrix<P> const &mass,
                                  int dim, int level) const
   {
     std::vector<P> result;
@@ -224,7 +220,7 @@ public:
   }
 
   //! (testing purposes, skips hierarchy) computes the 1d projection of f onto the cells of a given level
-  std::vector<P> cell_project(int dim, function_1d<P> const &f, int level) const
+  std::vector<P> cell_project(int dim, sfixed_func1d<P> const &f, int level) const
   {
     int const num_cells = fm::ipow2(level);
     prepare_quadrature(dim, num_cells);
@@ -352,6 +348,13 @@ public:
     return t * sizeof(int);
   }
 
+  //! reusable constants std::sqrt(2.0)
+  static constexpr P s2 = 1.41421356237309505;
+  //! reusable constants 1.0 / std::sqrt(2.0)
+  static constexpr P is2 = P{1} / s2;
+  //! reusable constants std::sqrt(6.0)
+  static constexpr P s6 = 2.4494897427831781;
+
 protected:
   /*!
    * \brief Perform the transformation on the given data
@@ -373,12 +376,6 @@ protected:
   //! Given values of a function, project on the cell-by-cell basis
   void project1d(int dim, int level, std::vector<P> const &vals,
                  block_diag_matrix<P> const &mass, std::vector<P> &cells) const;
-  //! reusable constants std::sqrt(2.0)
-  static constexpr P s2 = 1.41421356237309505;
-  //! reusable constants 1.0 / std::sqrt(2.0)
-  static constexpr P is2 = P{1} / s2;
-  //! reusable constants std::sqrt(6.0)
-  static constexpr P s6 = 2.4494897427831781;
 
   /*!
    * \brief prepares the quad_points vector with the appropriate shifted quadrature points

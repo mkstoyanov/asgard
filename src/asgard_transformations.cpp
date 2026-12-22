@@ -1,6 +1,6 @@
 #include "asgard_transformations.hpp"
 
-#include "asgard_small_mats.hpp"
+#include "asgard_transformations_mats.hpp"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -587,135 +587,20 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
 #else
   int const max_threads = 1;
 #endif
+
   if (static_cast<int>(colblocks.size()) < max_threads)
     colblocks.resize(max_threads);
 
-  P constexpr s22 = 0.5 * s2;
-  P constexpr is2h = 0.5 * is2;
-  P constexpr is64  = s6 / 4.0;
-  P const h0[4] = {is2, -is64, 0, is2h};
-  P const h1[4] = {is2, is64, 0, is2h};
-  P const w0[4] = {0, is2h, -is2, is64};
-  P const w1[4] = {0, -is2h, is2, is64};
+  auto transform = [&]() -> auto {
+    if constexpr (op == operation::transform)
+      return wavelet_transformer<P, tdegree>(degree_, tmatup, tmatlev);
+    else if constexpr (op == operation::custom_unitary)
+      return custom_unitary_transformer<P, tdegree>(degree_, trans);
+    else
+      return custom_non_unitary_transformer<P, tdegree>(degree_, trans);
+  }();
 
-  // small matrices can be cached on the stack for faster access
-  P cc[4], c0[4], c1[4], c2[4], c3[4];
-
-  int const pdof  = degree_ + 1;
-  int const pdof2 = pdof * pdof;
-
-  std::vector<P> custom;
-  if constexpr (op == operation::custom_unitary) {
-    assert(trans != nullptr);
-    if constexpr (tdegree == 0) {
-      cc[0] = trans[0];
-      cc[1] = trans[2];
-      cc[2] = trans[1];
-      cc[3] = trans[3];
-    } else if constexpr (tdegree == 1) {
-      c0[0] = trans[ 0]; c0[1] = trans[ 1]; c0[2] = trans[ 4]; c0[3] = trans[ 5];
-      c1[0] = trans[ 8]; c1[1] = trans[ 9]; c1[2] = trans[12]; c1[3] = trans[13];
-      c2[0] = trans[ 2]; c2[1] = trans[ 3]; c2[2] = trans[ 6]; c2[3] = trans[ 7];
-      c3[0] = trans[10]; c3[1] = trans[11]; c3[2] = trans[14]; c3[3] = trans[15];
-    } else {
-      custom.resize(4 * pdof2);
-      smmat::matrix<P const> transf(2 * pdof, trans);
-      smmat::matrix<P> pc0(pdof, custom.data());
-      smmat::matrix<P> pc1(pdof, custom.data() + pdof2);
-      smmat::matrix<P> pc2(pdof, custom.data() + 2 * pdof2);
-      smmat::matrix<P> pc3(pdof, custom.data() + 3 * pdof2);
-      for (int r = 0; r < pdof; r++) {
-        for (int c = 0; c < pdof; c++) {
-          pc0(r, c) = transf(r, c);
-          pc1(r, c) = transf(r, c + pdof);
-          pc2(r, c) = transf(r + pdof, c);
-          pc3(r, c) = transf(r + pdof, c + pdof);
-        }
-      }
-    }
-  } else if constexpr (op == operation::custom_non_unitary) {
-    // in the non-unitary case, the forward and inverse transforms use different matrices
-    // and we do not transpose in the application of the blocks
-    assert(trans != nullptr);
-    if constexpr (tdegree == 0) {
-      std::copy_n(trans, 4, cc);
-    } else if constexpr (tdegree == 1) {
-      c0[0] = trans[ 0]; c0[1] = trans[ 1]; c0[2] = trans[ 4]; c0[3] = trans[ 5];
-      c1[0] = trans[ 2]; c1[1] = trans[ 3]; c1[2] = trans[ 6]; c1[3] = trans[ 7];
-      c2[0] = trans[ 8]; c2[1] = trans[ 9]; c2[2] = trans[12]; c2[3] = trans[13];
-      c3[0] = trans[10]; c3[1] = trans[11]; c3[2] = trans[14]; c3[3] = trans[15];
-    } else {
-      custom.resize(4 * pdof2);
-      smmat::matrix<P const> transf(2 * pdof, trans);
-      smmat::matrix<P> pc0(pdof, custom.data());
-      smmat::matrix<P> pc1(pdof, custom.data() + pdof2);
-      smmat::matrix<P> pc2(pdof, custom.data() + 2 * pdof2);
-      smmat::matrix<P> pc3(pdof, custom.data() + 3 * pdof2);
-      for (int r = 0; r < pdof; r++) {
-        for (int c = 0; c < pdof; c++) {
-          pc0(r, c) = transf(r, c);
-          pc1(r, c) = transf(r + pdof, c);
-          pc2(r, c) = transf(r, c + pdof);
-          pc3(r, c) = transf(r + pdof, c + pdof);
-        }
-      }
-    }
-  }
-
-  // project cells left/right with index 2n and 2n+1 at level L
-  // to cells n at the hierarchical level L-1, stored in out
-  // upper cells at level L-1, stored in upper
-  // see the block-diagonal overload too
-  auto apply = [&](P const *left, P const *right, P *out, P *upper)
-  {
-    if constexpr (op == operation::transform) {
-      if constexpr (tdegree == 0)
-        *out = -s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, w0, right, w1, out);
-      else
-        smmat::gemm_pairt(pdof, left, tmatlev, right, tmatlev + pdof2, out);
-
-      if constexpr (tdegree == 0)
-        *upper = s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, h0, right, h1, upper);
-      else
-        smmat::gemm_pairt(pdof, left, tmatup, right, tmatup + pdof2, upper);
-    } else if constexpr (op == operation::custom_unitary) {
-      if constexpr (tdegree == 0)
-        *upper = (*left) * cc[0] + (*right) * cc[1];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, c0, right, c1, upper);
-      else
-        smmat::gemm_pairt(pdof, left, custom.data(),
-                          right, custom.data() + pdof2, upper);
-
-      if constexpr (tdegree == 0)
-        *out = (*left) * cc[2] + (*right) * cc[3];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, c2, right, c3, out);
-      else
-        smmat::gemm_pairt(pdof, left, custom.data() + 2 * pdof2,
-                          right, custom.data() + 3 * pdof2, out);
-    } else if constexpr (op == operation::custom_non_unitary) {
-      if constexpr (tdegree == 0)
-        *upper = (*left) * cc[0] + (*right) * cc[1];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, left, c0, right, c1, upper);
-      else
-        smmat::gemm_pair(pdof, left, custom.data(),
-                         right, custom.data() + pdof2, upper);
-
-      if constexpr (tdegree == 0)
-        *out = (*left) * cc[2] + (*right) * cc[3];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, left, c2, right, c3, out);
-      else
-        smmat::gemm_pair(pdof, left, custom.data() + 2 * pdof2,
-                         right, custom.data() + 3 * pdof2, out);
-    }
-  };
+  int const pdof2 = (degree_ + 1) * (degree_ + 1);
 
   connect_1d const &conn = conns(sp);
 
@@ -741,11 +626,11 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
     std::copy_n(tri.lower(0), pdof2, right);
     for (int i : indexof<int>(pdof2))
       right[i] += tri.upper(0)[i];
-    apply(tri.diag(0), right, sp[1], sp[0]);
+    transform(tri.diag(0), right, sp[1], sp[0]);
     std::copy_n(tri.lower(1), pdof2, left);
     for (int i : indexof<int>(pdof2))
       left[i] += tri.upper(1)[i];
-    apply(left, tri.diag(1), sp[conn.row_begin(1) + 1], sp[conn.row_begin(1)]);
+    transform(left, tri.diag(1), sp[conn.row_begin(1) + 1], sp[conn.row_begin(1)]);
     return;
   }
 
@@ -763,23 +648,23 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
     int num  = nrows; // num/nrows number of rows at this level
     int j    = conn.row_end(orow); // right-most entry, keep cycling on j
     while (conn[--j] != num - 1);
-    apply(zero, tri.lower(0), sp[j], right);
+    transform(zero, tri.lower(0), sp[j], right);
     num /= 2; // move up one level
     while (conn[--j] != num); // find mid-point
-    apply(tri.diag(0), tri.upper(0), sp[j], left);
+    transform(tri.diag(0), tri.upper(0), sp[j], left);
     while (num > 2)
     {
       while (conn[--j] != num - 1);
-      apply(zero, right, sp[j], wright);
+      transform(zero, right, sp[j], wright);
       num /= 2;
       while (conn[--j] != num);
-      apply(left, zero, sp[j], wleft);
+      transform(left, zero, sp[j], wleft);
       std::swap(left, wleft);
       std::swap(right, wright);
     }
     // last column, num == 2
     int spr = conn.row_begin(orow); // out-row-sparse-offset
-    apply(left, right, sp[spr + 1], sp[spr]);
+    transform(left, right, sp[spr + 1], sp[spr]);
   }{
     // working on row nrow - 1
     // must work with the sparsity pattern
@@ -787,22 +672,22 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
     int num  = nrows; // number of rows at this level
     int j    = conn.row_end(orow); // index of entry of interest
     while (conn[--j] != num - 1);
-    apply(tri.lower(nrows - 1), tri.diag(nrows - 1), sp[j], right);
+    transform(tri.lower(nrows - 1), tri.diag(nrows - 1), sp[j], right);
     num /= 2;
     while (conn[--j] != num);
-    apply(tri.upper(nrows - 1), zero, sp[j], left);
+    transform(tri.upper(nrows - 1), zero, sp[j], left);
     while (num > 2)
     {
-      apply(zero, right, sp[j - 1], wright);
+      transform(zero, right, sp[j - 1], wright);
       num /= 2;
       while (conn[--j] != num);
-      apply(left, zero, sp[j], wleft);
+      transform(left, zero, sp[j], wleft);
       std::swap(left, wleft);
       std::swap(right, wright);
     }
     // last column, num == 2
     int spr = conn.row_begin(orow); // out-row-sparse-offset
-    apply(left, right, sp[spr + 1], sp[spr]);
+    transform(left, right, sp[spr + 1], sp[spr]);
   }
 
   // handle the middle rows of the matrix, no need to worry about the boundary
@@ -819,7 +704,7 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
     #endif
 
     // scratch space per thread-id
-    colblocks[tid].resize(5 * pdof * pdof);
+    colblocks[tid].resize(5 * pdof2);
     P *L  = colblocks[tid].data();
     P *R  = L + pdof2;
     P *wL = R + pdof2;
@@ -841,11 +726,11 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
       int j   = conn.row_end(orow);
       while (conn[--j] != k); // move to where j == k
       if (cs == 0) {
-        apply(Z, tri.lower(r), sp[j - 1], L);
-        apply(tri.diag(r), tri.upper(r), sp[j], R);
+        transform(Z, tri.lower(r), sp[j - 1], L);
+        transform(tri.diag(r), tri.upper(r), sp[j], R);
       } else {
-        apply(tri.lower(r), tri.diag(r), sp[j - 1], L);
-        apply(tri.upper(r), Z, sp[j], R);
+        transform(tri.lower(r), tri.diag(r), sp[j - 1], L);
+        transform(tri.upper(r), Z, sp[j], R);
       }
       num /= 2;
       // here cs becomes "column-count"
@@ -862,7 +747,7 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
         if (c % 2 == 0) {
           k = c / 2;
           while (conn[--j] != k); // move to where j == k
-          apply(L, R, sp[j], wL);
+          transform(L, R, sp[j], wL);
           std::swap(L, wL);
           num /= 2;
           cs = 1;
@@ -872,8 +757,8 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
         {
           k = 1 + c / 2;
           while (conn[--j] != k); // move to where j == k
-          apply(Z, L, sp[j - 1], wL);
-          apply(R, Z, sp[j], wR);
+          transform(Z, L, sp[j - 1], wL);
+          transform(R, Z, sp[j], wR);
           std::swap(L, wL);
           std::swap(R, wR);
           num /= 2;
@@ -887,10 +772,10 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
         k = c / 2;
         if (c % 2 == 0) { // (L, 0), L is the left entry
           while (conn[--j] != k); // move to where j == k
-          apply(L, Z, sp[j], wL);
+          transform(L, Z, sp[j], wL);
         } else { // (0, L), L is the right entry
           while (conn[--j] != k); // move to where j == k
-          apply(Z, L, sp[j], wL);
+          transform(Z, L, sp[j], wL);
         }
         std::swap(L, wL);
         num /= 2;
@@ -898,14 +783,14 @@ void hierarchy_manipulator<P>::col_project_full(P const *trans,
       // working on the last two columns
       if (cs == 1) { // one column case
         if (conn[j] == 2) { // last written to column either 2 or 3
-          apply(L, Z, sp[j - 1], sp[j - 2]);
+          transform(L, Z, sp[j - 1], sp[j - 2]);
         } else { // column 3
           while (conn[--j] != 1);
-          apply(Z, L, sp[j], sp[j - 1]);
+          transform(Z, L, sp[j], sp[j - 1]);
         }
       } else {
         while (conn[--j] != 1);
-        apply(L, R, sp[j], sp[j - 1]);
+        transform(L, R, sp[j], sp[j - 1]);
       }
     } // #pragma omp for
   } // #pragma omp parallel
@@ -926,131 +811,16 @@ void hierarchy_manipulator<P>::col_project_vol(
   if (static_cast<int>(colblocks.size()) < max_threads)
     colblocks.resize(max_threads);
 
-  P constexpr s22 = 0.5 * s2;
-  P constexpr is2h = 0.5 * is2;
-  P constexpr is64 = s6 / 4.0;
-  P const h0[4] = {is2, -is64, 0, is2h};
-  P const h1[4] = {is2, is64, 0, is2h};
-  P const w0[4] = {0, is2h, -is2, is64};
-  P const w1[4] = {0, -is2h, is2, is64};
+  auto transform = [&]() -> auto {
+    if constexpr (op == operation::transform)
+      return wavelet_transformer<P, tdegree>(degree_, tmatup, tmatlev);
+    else if constexpr (op == operation::custom_unitary)
+      return custom_unitary_transformer<P, tdegree>(degree_, trans);
+    else
+      return custom_non_unitary_transformer<P, tdegree>(degree_, trans);
+  }();
 
-  // small matrices can be cached on the stack for faster access
-  P cc[4], c0[4], c1[4], c2[4], c3[4];
-
-  int const pdof  = degree_ + 1;
-  int const pdof2 = pdof * pdof;
-
-  std::vector<P> custom;
-  if constexpr (op == operation::custom_unitary) {
-    assert(trans != nullptr);
-    if constexpr (tdegree == 0) {
-      cc[0] = trans[0];
-      cc[1] = trans[2];
-      cc[2] = trans[1];
-      cc[3] = trans[3];
-    } else if constexpr (tdegree == 1) {
-      c0[0] = trans[ 0]; c0[1] = trans[ 1]; c0[2] = trans[ 4]; c0[3] = trans[ 5];
-      c1[0] = trans[ 8]; c1[1] = trans[ 9]; c1[2] = trans[12]; c1[3] = trans[13];
-      c2[0] = trans[ 2]; c2[1] = trans[ 3]; c2[2] = trans[ 6]; c2[3] = trans[ 7];
-      c3[0] = trans[10]; c3[1] = trans[11]; c3[2] = trans[14]; c3[3] = trans[15];
-    } else {
-      custom.resize(4 * pdof2);
-      smmat::matrix<P const> transf(2 * pdof, trans);
-      smmat::matrix<P> pc0(pdof, custom.data());
-      smmat::matrix<P> pc1(pdof, custom.data() + pdof2);
-      smmat::matrix<P> pc2(pdof, custom.data() + 2 * pdof2);
-      smmat::matrix<P> pc3(pdof, custom.data() + 3 * pdof2);
-      for (int r = 0; r < pdof; r++) {
-        for (int c = 0; c < pdof; c++) {
-          pc0(r, c) = transf(r, c);
-          pc1(r, c) = transf(r, c + pdof);
-          pc2(r, c) = transf(r + pdof, c);
-          pc3(r, c) = transf(r + pdof, c + pdof);
-        }
-      }
-    }
-  } else if constexpr (op == operation::custom_non_unitary) {
-    // in the non-unitary case, the forward and inverse transforms use different matrices
-    // and we do not transpose in the application of the blocks
-    assert(trans != nullptr);
-    if constexpr (tdegree == 0) {
-      std::copy_n(trans, 4, cc);
-    } else if constexpr (tdegree == 1) {
-      c0[0] = trans[ 0]; c0[1] = trans[ 1]; c0[2] = trans[ 4]; c0[3] = trans[ 5];
-      c1[0] = trans[ 2]; c1[1] = trans[ 3]; c1[2] = trans[ 6]; c1[3] = trans[ 7];
-      c2[0] = trans[ 8]; c2[1] = trans[ 9]; c2[2] = trans[12]; c2[3] = trans[13];
-      c3[0] = trans[10]; c3[1] = trans[11]; c3[2] = trans[14]; c3[3] = trans[15];
-    } else {
-      custom.resize(4 * pdof2);
-      smmat::matrix<P const> transf(2 * pdof, trans);
-      smmat::matrix<P> pc0(pdof, custom.data());
-      smmat::matrix<P> pc1(pdof, custom.data() + pdof2);
-      smmat::matrix<P> pc2(pdof, custom.data() + 2 * pdof2);
-      smmat::matrix<P> pc3(pdof, custom.data() + 3 * pdof2);
-      for (int r = 0; r < pdof; r++) {
-        for (int c = 0; c < pdof; c++) {
-          pc0(r, c) = transf(r, c);
-          pc1(r, c) = transf(r + pdof, c);
-          pc2(r, c) = transf(r, c + pdof);
-          pc3(r, c) = transf(r + pdof, c + pdof);
-        }
-      }
-    }
-  }
-
-  // given a left/right cells at some level L, this computes out as the corresponding entry
-  // at level L-1 and the upper which is the non-hierarchical cell at level L-1
-  // the cell index of left/right should be 2n and 2n+1, while out and upper have index n
-  auto apply = [&](P const *left, P const *right, P *out, P *upper)
-  {
-    if constexpr (op == operation::transform) {
-      if constexpr (tdegree == 0)
-        *out = -s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, w0, right, w1, out);
-      else
-        smmat::gemm_pairt(pdof, left, tmatlev, right, tmatlev + pdof2, out);
-
-      if constexpr (tdegree == 0)
-        *upper = s22 * (*left) + s22 * (*right);
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, h0, right, h1, upper);
-      else
-        smmat::gemm_pairt(pdof, left, tmatup, right, tmatup + pdof2, upper);
-    } else if constexpr (op == operation::custom_unitary) {
-      if constexpr (tdegree == 0)
-        *upper = (*left) * cc[0] + (*right) * cc[1];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, c0, right, c1, upper);
-      else
-        smmat::gemm_pairt(pdof, left, custom.data(),
-                          right, custom.data() + pdof2, upper);
-
-      if constexpr (tdegree == 0)
-        *out = (*left) * cc[2] + (*right) * cc[3];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pairt(2, left, c2, right, c3, out);
-      else
-        smmat::gemm_pairt(pdof, left, custom.data() + 2 * pdof2,
-                          right, custom.data() + 3 * pdof2, out);
-    } else if constexpr (op == operation::custom_non_unitary) {
-      if constexpr (tdegree == 0)
-        *upper = (*left) * cc[0] + (*right) * cc[1];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, left, c0, right, c1, upper);
-      else
-        smmat::gemm_pair(pdof, left, custom.data(),
-                         right, custom.data() + pdof2, upper);
-
-      if constexpr (tdegree == 0)
-        *out = (*left) * cc[2] + (*right) * cc[3];
-      else if constexpr (tdegree == 1)
-        smmat::gemm_pair(2, left, c2, right, c3, out);
-      else
-        smmat::gemm_pair(pdof, left, custom.data() + 2 * pdof2,
-                         right, custom.data() + 3 * pdof2, out);
-    }
-  };
+  int const pdof2 = (degree_ + 1) * (degree_ + 1);
 
   connect_1d const &conn = conns(sp);
 
@@ -1070,8 +840,8 @@ void hierarchy_manipulator<P>::col_project_vol(
     P *zero = colblocks[0].data(); // TODO: get rid of zero
     std::fill_n(zero, pdof2, P{0});
 
-    apply(diag[0], zero, sp[1], sp[0]);
-    apply(zero, diag[1], sp[conn.row_begin(1) + 1], sp[conn.row_begin(1)]);
+    transform(diag[0], zero, sp[1], sp[0]);
+    transform(zero, diag[1], sp[conn.row_begin(1) + 1], sp[conn.row_begin(1)]);
     return;
   }
 
@@ -1088,7 +858,7 @@ void hierarchy_manipulator<P>::col_project_vol(
 
     // setup scratch space, 5 matrices are needed for tri-diagonal alg.
     // the diag algorithm uses fewer entries, but we resize to the large one
-    colblocks[tid].resize(5 * pdof * pdof);
+    colblocks[tid].resize(5 * pdof2);
     P *D  = colblocks[tid].data();
     P *wD = D + pdof2;
     P *Z  = wD + pdof2;
@@ -1110,9 +880,9 @@ void hierarchy_manipulator<P>::col_project_vol(
       while (conn[--j] != k); // move to where j == k
 
       if (cs == 0)
-        apply(diag[r], Z, sp[j], D);
+        transform(diag[r], Z, sp[j], D);
       else
-        apply(Z, diag[r], sp[j], D);
+        transform(Z, diag[r], sp[j], D);
       num /= 2;
 
       while (num > 2)
@@ -1122,9 +892,9 @@ void hierarchy_manipulator<P>::col_project_vol(
         while (conn[--j] != k); // move to where j == k
 
         if (cs == 0)
-          apply(D, Z, sp[j], wD);
+          transform(D, Z, sp[j], wD);
         else
-          apply(Z, D, sp[j], wD);
+          transform(Z, D, sp[j], wD);
 
         std::swap(D, wD);
         num /= 2;
@@ -1133,9 +903,9 @@ void hierarchy_manipulator<P>::col_project_vol(
       // do the last two columns
       while (conn[--j] != 1);
       if (k == 2)
-        apply(D, Z, sp[j], sp[j - 1]);
+        transform(D, Z, sp[j], sp[j - 1]);
       else
-        apply(Z, D, sp[j], sp[j - 1]);
+        transform(Z, D, sp[j], sp[j - 1]);
 
     } // #pragma omp for
   } // #pragma omp parallel
