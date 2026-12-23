@@ -297,6 +297,15 @@ void dump(int n, P const x[], std::string const &message = "") {
   std::cout << " ---------------------------- \n";
 }
 
+/*!
+ * \brief Returns a fixed value based on template parameters
+ */
+template<typename T, T val>
+struct fixed_value {
+  //! returns the stored value
+  constexpr T operator() () { return val; }
+};
+
 } // namespace asgard::tools
 
 //! shortcuts for mpi commands

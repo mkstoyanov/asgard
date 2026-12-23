@@ -525,56 +525,48 @@ hierarchy_manipulator<P>::diag2block(
   block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_volume);
   block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::volume);
 
-  auto col_project = [&](auto opvar) {
-    constexpr operation op = decltype(opvar)::value;
-    switch (degree_) {
-    case 0:
-      col_project_vol<0, op>(tr, diag, level, conns, col);
-      break;
-    case 1:
-      col_project_vol<1, op>(tr, diag, level, conns, col);
-      break;
-    case 2:
-      col_project_vol<2, op>(tr, diag, level, conns, col);
-      break;
-    default:
-      col_project_vol<-1, op>(tr, diag, level, conns, col);
-      break;
+  auto fproject = [&](auto degree, auto opvar, P const t[], auto &input, auto &output)
+    -> void {
+      using mat_type = std::decay_t<decltype(input)>;
+      if constexpr (std::is_same_v<mat_type, block_diag_matrix<P>>)
+        col_project_vol<degree(), opvar()>(t, input, level, conns, output);
+      else
+        row_project_any<degree(), opvar()>(t, input, level, conns, output);
     };
-  };
-  auto row_project = [&](auto opvar) {
-    constexpr operation op = decltype(opvar)::value;
-    switch (degree_) {
-    case 0:
-      row_project_any<0, op>(tl, col, level, conns, res);
-      break;
-    case 1:
-      row_project_any<1, op>(tl, col, level, conns, res);
-      break;
-    case 2:
-      row_project_any<2, op>(tl, col, level, conns, res);
-      break;
-    default:
-      row_project_any<-1, op>(tl, col, level, conns, res);
-      break;
+
+  auto project = [&](auto opvar, P const t[], auto &input, auto &output)
+    -> void {
+      switch (degree_) {
+      case 0:
+        fproject(tools::fixed_value<int, 0>{}, opvar, t, input, output);
+        break;
+      case 1:
+        fproject(tools::fixed_value<int, 1>{}, opvar, t, input, output);
+        break;
+      case 2:
+        fproject(tools::fixed_value<int, 2>{}, opvar, t, input, output);
+        break;
+      default:
+        fproject(tools::fixed_value<int, -1>{}, opvar, t, input, output);
+        break;
+      };
     };
-  };
 
   switch (right) {
   case operation::custom_unitary:
-    col_project(operation_variant<operation::custom_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_unitary>{}, tr, diag, col);
     break;
   case operation::custom_non_unitary:
-    col_project(operation_variant<operation::custom_non_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_non_unitary>{}, tr, diag, col);
     break;
   default: // case operation::transform:
-    col_project(operation_variant<operation::transform>{});
+    project(tools::fixed_value<operation, operation::transform>{}, tr, diag, col);
     break;
   };
   if (left == operation::transform)
-    row_project(operation_variant<operation::transform>{});
+    project(tools::fixed_value<operation, operation::transform>{}, tl, col, res);
   else
-    row_project(operation_variant<operation::custom_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_unitary>{}, tl, col, res);
 
   return res;
 }
@@ -589,56 +581,48 @@ hierarchy_manipulator<P>::tri2block(
   block_sparse_matrix<P> col = make_block_sparse_matrix(conns, connect_1d::hierarchy::col_full);
   block_sparse_matrix<P> res = make_block_sparse_matrix(conns, connect_1d::hierarchy::full);
 
-  auto col_project = [&](auto opvar) {
-    constexpr operation op = decltype(opvar)::value;
-    switch (degree_) {
-    case 0:
-      col_project_full<0, op>(tr, tri, level, conns, col);
-      break;
-    case 1:
-      col_project_full<1, op>(tr, tri, level, conns, col);
-      break;
-    case 2:
-      col_project_full<2, op>(tr, tri, level, conns, col);
-      break;
-    default:
-      col_project_full<-1, op>(tr, tri, level, conns, col);
-      break;
+  auto fproject = [&](auto degree, auto opvar, P const t[], auto &input, auto &output)
+    -> void {
+      using mat_type = std::decay_t<decltype(input)>;
+      if constexpr (std::is_same_v<mat_type, block_tri_matrix<P>>)
+        col_project_full<degree(), opvar()>(t, input, level, conns, output);
+      else
+        row_project_any<degree(), opvar()>(t, input, level, conns, output);
     };
-  };
-  auto row_project = [&](auto opvar) {
-    constexpr operation op = decltype(opvar)::value;
-    switch (degree_) {
-    case 0:
-      row_project_any<0, op>(tl, col, level, conns, res);
-      break;
-    case 1:
-      row_project_any<1, op>(tl, col, level, conns, res);
-      break;
-    case 2:
-      row_project_any<2, op>(tl, col, level, conns, res);
-      break;
-    default:
-      row_project_any<-1, op>(tl, col, level, conns, res);
-      break;
+
+  auto project = [&](auto opvar, P const t[], auto &input, auto &output)
+    -> void {
+      switch (degree_) {
+      case 0:
+        fproject(tools::fixed_value<int, 0>{}, opvar, t, input, output);
+        break;
+      case 1:
+        fproject(tools::fixed_value<int, 1>{}, opvar, t, input, output);
+        break;
+      case 2:
+        fproject(tools::fixed_value<int, 2>{}, opvar, t, input, output);
+        break;
+      default:
+        fproject(tools::fixed_value<int, -1>{}, opvar, t, input, output);
+        break;
+      };
     };
-  };
 
   switch (right) {
   case operation::custom_unitary:
-    col_project(operation_variant<operation::custom_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_unitary>{}, tr, tri, col);
     break;
   case operation::custom_non_unitary:
-    col_project(operation_variant<operation::custom_non_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_non_unitary>{}, tr, tri, col);
     break;
   default: // case operation::transform:
-    col_project(operation_variant<operation::transform>{});
+    project(tools::fixed_value<operation, operation::transform>{}, tr, tri, col);
     break;
   };
   if (left == operation::transform)
-    row_project(operation_variant<operation::transform>{});
+    project(tools::fixed_value<operation, operation::transform>{}, tl, col, res);
   else
-    row_project(operation_variant<operation::custom_unitary>{});
+    project(tools::fixed_value<operation, operation::custom_unitary>{}, tl, col, res);
 
   return res;
 }
